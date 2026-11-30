@@ -32,6 +32,8 @@ final class Config {
     static final String WALLPAPER_NAME = "wallpaper.jpg";
     /** Folder of pictures the launcher rotates through, in file-name order (tools/theme.sh pushes a theme's wallpapers/). */
     static final String WALLPAPERS_DIR = "wallpapers";
+    /** Quotes shown above the dock instead of the place's words, one per line: "text | source". */
+    static final String QUOTES_NAME = "quotes.txt";
 
     final List<String> dockApps;
     final List<String> hiddenApps;
@@ -60,10 +62,26 @@ final class Config {
     final List<File> wallpapers;
     /** Time between wallpaper changes (wallpaper_seconds, else wallpaper_minutes); 0 changes only when Home starts. */
     final long wallpaperIntervalMs;
+    /** The room and the glass tinted in the selected app's colour (app_glow); false leaves the picture as it is. */
+    final boolean appGlow;
+    /** Pictures in a shuffled order, every one shown once before any comes back (wallpaper_shuffle). */
+    final boolean wallpaperShuffle;
     /** Pictures of places to visit, renewed weekly (see PlaceWallpapers); "places": false keeps them off. */
     final boolean places;
     /** Days between clearing the TV's app caches (see CacheCleaner); 0 never does. */
     final int cacheCleanDays;
+    /** The place's name, country and description above the dock (show_place_info); false keeps only the picture. */
+    final boolean showPlaceInfo;
+    /** Quotes from quotes.txt, each {text, source}; empty for none. */
+    final List<String[]> quotes;
+    /** Time each quote stays (quote_minutes, 1 to 1440, default 10). */
+    final long quoteIntervalMs;
+    /** Prayer times under the clock (prayer_times, with prayer_latitude and prayer_longitude); see PrayerTimes. */
+    final boolean prayerTimes;
+    final double prayerLatitude;
+    final double prayerLongitude;
+    /** Minutes added to each prayer time, Subuh to Isyak (prayer_adjust, five numbers, -15 to 15). */
+    final int[] prayerAdjust;
     /** Whether the overlay file was present and parsed. */
     final boolean overlayApplied;
 
@@ -73,8 +91,11 @@ final class Config {
                    boolean shamsiDate, boolean moduleCards, boolean reducedMotion, String vpnApp,
                    boolean showHomeSettingsShortcut, boolean showNetworkPill, boolean showLiveTv,
                    int backgroundColor,
-                   File wallpaper, List<File> wallpapers, long wallpaperIntervalMs,
-                   boolean places, int cacheCleanDays, boolean overlayApplied) {
+                   File wallpaper, List<File> wallpapers, long wallpaperIntervalMs, boolean wallpaperShuffle, boolean appGlow,
+                   boolean places, int cacheCleanDays, boolean showPlaceInfo,
+                   List<String[]> quotes, long quoteIntervalMs,
+                   boolean prayerTimes, double prayerLatitude, double prayerLongitude, int[] prayerAdjust,
+                   boolean overlayApplied) {
         this.dockApps = Collections.unmodifiableList(dockApps);
         this.hiddenApps = Collections.unmodifiableList(hiddenApps);
         this.liveTvPackage = liveTvPackage;
@@ -95,8 +116,17 @@ final class Config {
         this.wallpaper = wallpaper;
         this.wallpapers = Collections.unmodifiableList(wallpapers);
         this.wallpaperIntervalMs = wallpaperIntervalMs;
+        this.wallpaperShuffle = wallpaperShuffle;
+        this.appGlow = appGlow;
         this.places = places;
         this.cacheCleanDays = cacheCleanDays;
+        this.showPlaceInfo = showPlaceInfo;
+        this.quotes = Collections.unmodifiableList(quotes);
+        this.quoteIntervalMs = quoteIntervalMs;
+        this.prayerTimes = prayerTimes;
+        this.prayerLatitude = prayerLatitude;
+        this.prayerLongitude = prayerLongitude;
+        this.prayerAdjust = prayerAdjust;
         this.overlayApplied = overlayApplied;
     }
 
@@ -166,15 +196,33 @@ final class Config {
         int wallpaperMinutes = json != null ? integer(json, "wallpaper_minutes", 30, 0, 1440) : 30;
         int wallpaperSeconds = json != null ? integer(json, "wallpaper_seconds", 0, 5, 86400) : 0;
         long wallpaperIntervalMs = wallpaperSeconds > 0 ? wallpaperSeconds * 1000L : wallpaperMinutes * 60_000L;
+        boolean wallpaperShuffle = json != null && bool(json, "wallpaper_shuffle", false);
+        boolean appGlow = json == null || bool(json, "app_glow", true);
         // On unless a theme says otherwise: a fresh install shows places with nothing to set up.
         boolean places = wallpaperOn && (json == null || bool(json, "places", true));
         int cacheCleanDays = json != null ? integer(json, "cache_clean_days", CacheCleaner.DEFAULT_DAYS, 0, 90)
                 : CacheCleaner.DEFAULT_DAYS;
+        boolean placeInfo = json == null || bool(json, "show_place_info", true);
+        List<String[]> quotes = readQuotes(dir != null ? new File(dir, QUOTES_NAME) : null);
+        long quoteIntervalMs = (json != null ? integer(json, "quote_minutes", 10, 1, 1440) : 10) * 60_000L;
+        // Prayer times need a place: off unless the theme turns them on and gives both coordinates.
+        double prayerLat = json != null ? decimal(json, "prayer_latitude", Double.NaN, -66, 66) : Double.NaN;
+        double prayerLng = json != null ? decimal(json, "prayer_longitude", Double.NaN, -180, 180) : Double.NaN;
+        boolean prayer = json != null && bool(json, "prayer_times", false) && !Double.isNaN(prayerLat) && !Double.isNaN(prayerLng);
+        int[] prayerAdjust = new int[5];
+        Object adjust = json != null ? json.opt("prayer_adjust") : null;
+        if (adjust instanceof JSONArray && ((JSONArray) adjust).length() == 5) {
+            for (int i = 0; i < 5; i++) {
+                Object v = ((JSONArray) adjust).opt(i);
+                int m = v instanceof Number ? ((Number) v).intValue() : 0;
+                prayerAdjust[i] = Math.max(-15, Math.min(15, m));
+            }
+        }
 
         return new Config(dock, hidden, liveTv, liveTvAction, panelService, panelAction, inputAction,
                 Math.max(1, columns), Math.max(0, rowsBelow), shamsi, moduleCards, reducedMotion,
-                vpn, homeSettings, networkPill, liveTvRow, background, wallpaper, wallpapers, wallpaperIntervalMs,
-                places, cacheCleanDays, applied);
+                vpn, homeSettings, networkPill, liveTvRow, background, wallpaper, wallpapers, wallpaperIntervalMs, wallpaperShuffle, appGlow,
+                places, cacheCleanDays, placeInfo, quotes, quoteIntervalMs, prayer, prayerLat, prayerLng, prayerAdjust, applied);
     }
 
     /** Reads and parses the overlay; any problem means "no overlay", never a crash on the home screen. */
@@ -197,6 +245,34 @@ final class Config {
         }
     }
 
+    /** One quote per line, "text | source" (the source is optional); blank lines and # comments skipped. */
+    static List<String[]> parseQuotes(String text) {
+        List<String[]> out = new ArrayList<>();
+        for (String line : text.split("\r?\n")) {
+            line = line.trim();
+            if (line.startsWith("\uFEFF")) line = line.substring(1).trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            int bar = line.lastIndexOf('|');
+            String quote = (bar >= 0 ? line.substring(0, bar) : line).trim();
+            String source = bar >= 0 ? line.substring(bar + 1).trim() : "";
+            if (!quote.isEmpty()) out.add(new String[]{quote, source});
+        }
+        return out;
+    }
+
+    private static List<String[]> readQuotes(File file) {
+        if (file == null || !file.isFile() || file.length() == 0 || file.length() > 64 * 1024) return new ArrayList<>();
+        try (InputStream in = new FileInputStream(file)) {
+            byte[] buf = new byte[(int) file.length()];
+            int n = 0, r;
+            while (n < buf.length && (r = in.read(buf, n, buf.length - n)) > 0) n += r;
+            return parseQuotes(new String(buf, 0, n, StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            Log.w(TAG, "ignoring " + file + ": " + e.getMessage());
+            return new ArrayList<>();
+        }
+    }
+
     private static String string(JSONObject o, String key, String fallback) {
         Object v = o.opt(key);
         return v instanceof String ? ((String) v).trim() : fallback;
@@ -212,6 +288,13 @@ final class Config {
         if (!(v instanceof Number)) return fallback;
         int i = ((Number) v).intValue();
         return i < min || i > max ? fallback : i;
+    }
+
+    private static double decimal(JSONObject o, String key, double fallback, double min, double max) {
+        Object v = o.opt(key);
+        if (!(v instanceof Number)) return fallback;
+        double d = ((Number) v).doubleValue();
+        return Double.isNaN(d) || d < min || d > max ? fallback : d;
     }
 
     private static int color(JSONObject o, String key, int fallback) {
