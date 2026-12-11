@@ -327,6 +327,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 parkDock();
                 super.onLayoutChildren(recycler, state);
             }
+
+            @Override
+            public boolean onRequestChildFocus(RecyclerView parent, RecyclerView.State state,
+                                               View child, View focused) {
+                // All scrolling is driven by onTileFocused, which keeps the focused row on the dock's
+                // line. Consume this so RecyclerView's own "scroll the focused child fully into view"
+                // never fires: it fought the grid's large top padding, nudging the grid up and down on
+                // a left/right move and shoving an upper row to the bottom when you moved up.
+                return true;
+            }
         });
         grid.setHasFixedSize(true);
         grid.setItemAnimator(null);
@@ -804,7 +814,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     // ---- glass highlight -------------------------------------------------------------------------
 
     /** Reused by every focus move. */
-    private final Rect tileRect = new Rect(), showRect = new Rect();
+    private final Rect tileRect = new Rect();
 
     @Override
     public void onTileFocused(int position, View card) {
@@ -865,9 +875,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             // tile lights the room the same way the dock does.
             hideShelf();
             showAmbient(adapter.ambientColorAt(position));
-            // Scroll just enough so the whole glass (not only the tile) is visible.
-            showRect.set(0, -(int) pad * 2, item.getWidth(), item.getHeight() + (int) pad);
-            grid.requestChildRectangleOnScreen(item, showRect, reducedMotion);
+            // Keep every focused row on the same line the dock parks at, so moving up or down just
+            // slides the rows past that line. (requestChildRectangleOnScreen fought the grid's large
+            // top padding: it shoved an upper row to the bottom when you moved up, revealing the dock,
+            // and nudged the grid up and down on a left/right move.)
+            int decoratedTop = item.getTop() - (int) (6 * density);
+            int dy = decoratedTop - grid.getPaddingTop();
+            if (Math.abs(dy) > (int) (8 * density)) {
+                if (reducedMotion) grid.scrollBy(0, dy);
+                else grid.smoothScrollBy(0, dy);
+            }
         }
     }
 
